@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Historical solar production · brookes.ch</title>
+<style>
+body{margin:0;font:16px system-ui,sans-serif;color:#172b26;background:#fff}
+main{padding:20px;border:1px solid #d9e4db;border-radius:14px}
+h1{font-size:1.3rem;margin:0 0 12px}.controls{display:flex;flex-wrap:wrap;gap:12px}
+label{display:grid;gap:4px}select,input{font:inherit;padding:6px}
+.scroll{overflow:auto}#chart svg{display:block}table{border-collapse:collapse;width:100%}
+th,td{padding:8px;border-bottom:1px solid #d9e4db;text-align:right}th:first-child,td:first-child{text-align:left}
+.details{max-height:195px}.muted{color:#4e655e}
+</style>
+<main><h1>Historical solar production</h1>
+<div class="controls">
+<label>Group by<select id="group"><option value="day">Daily</option><option value="week">Weekly</option><option value="month" selected>Monthly</option><option value="quarter">Quarterly</option></select></label>
+<label>From<input id="from" type="date"></label><label>Through<input id="through" type="date"></label>
+<label>Chart series<select id="series"><option value="all">All series</option></select></label></div>
+<p id="status" role="status">Loading production history…</p>
+<p aria-label="Chart legend"><span style="color:#347759">● Production</span> · <span style="color:#33689a">● Grid import</span> · <span style="color:#956b22">● Grid export</span> · <span style="color:#784d8c">● Household consumption</span> · <span style="color:#237f84">● Solar self-consumption</span></p><div class="scroll" id="chart" tabindex="0" aria-label="Scrollable production chart"></div>
+<div class="scroll details" tabindex="0" aria-label="Production totals by period"><table>
+<thead><tr><th scope="col">Period</th><th scope="col">Production (kWh)</th><th scope="col">Grid import (kWh)</th><th scope="col">Grid export (kWh)</th><th scope="col">Household consumption (kWh)</th><th scope="col">Solar self-consumption (kWh)</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
+<p class="muted">Dates use Swiss local time. Weeks start on Monday. Totals include available days in the selected range. Parentheses show coverage for partial totals. Solar self-consumption is household consumption minus grid import on days with both readings.</p>
+<a href="./" target="_top">Today's solar report</a>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const number=new Intl.NumberFormat('en-CH',{maximumFractionDigits:3});
+const series=[
+ ['Production','#347759'],['Grid import','#33689a'],['Grid export','#956b22'],
+ ['Household consumption','#784d8c'],['Solar self-consumption','#237f84']
+];
+let history={},grid={};
+for(const [index,[label]] of series.entries())$('series').add(new Option(label,String(index)));
+function groupKey(day,group){
+ if(group==='day')return day;
+ if(group==='month')return day.slice(0,7);
+ if(group==='quarter')return day.slice(0,4)+' Q'+Math.ceil(Number(day.slice(5,7))/3);
+ const monday=new Date(day+'T00:00:00Z');
+ monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+ return monday.toISOString().slice(0,10);
+}
+function aggregate(data,flows,from,to,group){
+ const buckets=new Map();
+ for(let t=Date.parse(from+'T00:00:00Z'),end=Date.parse(to+'T00:00:00Z');t<=end;t+=86400000){
+  const day=new Date(t).toISOString().slice(0,10),key=groupKey(day,group);
+  if(!buckets.has(key))buckets.set(key,{totals:[0,0,0,0,0],recorded:[0,0,0,0,0],days:0});
+  const bucket=buckets.get(key);bucket.days++;
+  const [imported,exported,consumed]=flows[day]||[];
+  const self=Number.isFinite(consumed)&&Number.isFinite(imported)?consumed-imported:null;
+  [data[day],imported,exported,consumed,self].forEach((value,index)=>{
+   if(Number.isFinite(value)){bucket.totals[index]+=value;bucket.recorded[index]++;}
+  });
+ }
+ return buckets;
+}
+function render(){
+ const from=$('from').value,to=$('through').value;
+ const buckets=from&&to&&from<=to?aggregate(history,grid,from,to,$('group').value):new Map();
+ const chart=$('chart');$('rows').replaceChildren();chart.replaceChildren();
+ if(!buckets.size){$('status').textContent='Select a valid date range.';return;}
+ const entries=[...buckets], selected=$('series').value;
+ const shown=selected==='all'?[0,1,2,3,4]:[Number(selected)];
+ const days=entries.reduce((sum,[,v])=>sum+v.days,0);
+ $('status').textContent=series.map(([label],i)=>{
+  const count=entries.reduce((sum,[,v])=>sum+v.recorded[i],0);
+  const sum=entries.reduce((total,[,v])=>total+v.totals[i],0);
+  return label+' '+(count?number.format(sum)+' kWh':'unavailable')+(count<days?' ('+count+'/'+days+' days)':'');
+ }).join(' · ');
+ const width=Math.max(chart.clientWidth,entries.length*104+65),step=(width-65)/entries.length;
+ const values=entries.flatMap(([,v])=>shown.map(i=>v.totals[i]));
+ const max=Math.max(1,...values),min=Math.min(0,...values);
+ const target=(max-min)/4,magnitude=10**Math.floor(Math.log10(target));
+ const tick=[1,2,5,10].find(x=>x*magnitude>=target)*magnitude;
+ const low=Math.floor(min/tick),high=Math.ceil(max/tick);
+ const y=value=>181-(value-low*tick)/((high-low)*tick)*160;
+ let svg='<svg width="'+width+'" height="225" role="img" aria-label="Solar and grid energy in kWh">';
+ for(let i=low;i<=high;i++){
+  const line=y(i*tick);
+  svg+='<line x1="61" x2="'+width+'" y1="'+line+'" y2="'+line+'" stroke="#d9e4db"/><text x="56" y="'+(line+4)+'" text-anchor="end" font-size="12">'+number.format(i*tick)+'</text>';
+ }
+ entries.forEach(([key,value],i)=>{
+  const row=$('rows').insertRow();
+  row.insertCell().textContent=key;
+  value.totals.forEach((total,j)=>{
+   const count=value.recorded[j];
+   row.insertCell().textContent=count?number.format(total)+(count<value.days?' ('+count+'/'+value.days+')':''):'—';
+  });
+  const middle=62+(i+.5)*step, bar=Math.min(28,step*.76/shown.length);
+  shown.forEach((j,k)=>{
+   if(!value.recorded[j])return;
+   const total=value.totals[j],x=middle+(k-shown.length/2)*bar;
+   svg+='<rect x="'+x+'" y="'+Math.min(y(0),y(total))+'" width="'+(bar-2)+'" height="'+Math.abs(y(total)-y(0))+'" fill="'+series[j][1]+'"><title>'+key+' · '+series[j][0]+' '+number.format(total)+' kWh</title></rect>';
+  });
+  svg+='<text x="'+middle+'" y="205" text-anchor="middle" font-size="12">'+key+'</text>';
+ });
+ chart.innerHTML=svg+'</svg>';
+}
+async function load(){
+ try{
+  const response=await fetch('daily-history.json',{cache:'no-store'});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  history=await response.json();
+  const meterResponse=await fetch('daily-grid.json',{cache:'no-store'});
+  if(meterResponse.ok)grid=await meterResponse.json();
+  const days=Object.keys(history).sort();
+  if(!days.length){$('status').textContent='No historical readings available.';return;}
+  for(const id of ['from','through']){$(id).min=days[0];$(id).max=days[days.length-1];}
+  $('from').value=days[0];$('through').value=days[days.length-1];render();
+ }catch(error){$('status').textContent='Could not load historical production. '+error.message;}
+}
+for(const id of ['from','through','group','series'])$(id).addEventListener('change',render);
+load();
+</script></html>

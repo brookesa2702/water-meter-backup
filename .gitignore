@@ -5,6 +5,10 @@ __pycache__/
 *.sqlite-*
 *.db
 data.json
+credentials.json
+production.json
+daily-history*.json
+daily-grid*.json
 *_details.json
 water_meter_config.json
 alarm_email_config.json

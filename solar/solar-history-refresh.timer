@@ -1,0 +1,10 @@
+[Unit]
+Description=Update solar history daily at 06:35 Swiss time
+
+[Timer]
+OnCalendar=*-*-* 06:35:00 Europe/Zurich
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

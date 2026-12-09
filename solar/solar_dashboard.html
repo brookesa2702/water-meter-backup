@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache">
+<title>Solar production · brookes.ch</title>
+<style>
+  :root { color-scheme: light; font-family: system-ui, sans-serif; color: #172b26; background: #f2f5ef; }
+  body { margin: 0; }
+  main { max-width: 960px; margin: auto; padding: 48px 20px; }
+  h1 { margin: 0 0 8px; font-size: clamp(2rem, 5vw, 3.25rem); letter-spacing: -.045em; }
+  h2 { margin: 0; font-size: 1.15rem; }
+  p { margin: 0; }
+  .muted { color: #4e655e; font-size: .9rem; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 26px 0 14px; }
+  .panel { background: white; padding: 22px; border: 1px solid #d9e4db; border-radius: 14px; }
+  strong { display: block; font-size: 2.1rem; letter-spacing: -.04em; margin: 6px 0; }
+  canvas { display: block; width: 100%; height: 270px; margin-top: 16px; }
+  footer { margin-top: 16px; }
+</style>
+<main>
+  <h1>Solar production</h1>
+  <p class="muted" id="day"></p>
+  <div class="metrics">
+    <section class="panel">
+      <h2>Energy generated</h2>
+      <strong id="energy">—</strong>
+    </section>
+    <section class="panel">
+      <h2>Latest reported power</h2>
+      <strong id="power">—</strong>
+      <p class="muted" id="reading"></p>
+    </section>
+    <section class="panel">
+      <h2>Peak recorded power</h2>
+      <strong id="peak">—</strong>
+    </section>
+  </div>
+  <section class="panel">
+    <h2>Production over the day</h2>
+    <canvas id="chart" role="img" aria-label="Solar production in kW over the day"></canvas>
+    <p class="muted" id="coverage"></p>
+  </section>
+  <section class="panel" style="margin-top: 14px">
+    <h2>Electricity usage today</h2>
+    <div class="metrics">
+      <div>Total usage<strong id="usage-total">—</strong></div>
+      <div>Directly from solar<strong id="usage-solar">—</strong></div>
+      <div>Imported from the grid<strong id="usage-grid">—</strong></div>
+    </div>
+    <p class="muted" id="usage-note"></p>
+  </section>
+  <iframe title="Historical solar production" src="history.html" style="display:block;border:0;width:100%;height:770px;margin-top:14px" loading="lazy"></iframe>
+  <footer class="muted" id="updated"></footer>
+  <noscript>Enable JavaScript to view the production readings and chart.</noscript>
+</main>
+<script id="production" type="application/json">__PRODUCTION_JSON__</script>
+<script>
+  const data = JSON.parse(document.getElementById("production").textContent);
+  const zone = "Europe/Zurich";
+  const siteDate = new Intl.DateTimeFormat("en-CA", { timeZone: zone, dateStyle: "medium" });
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
+  const partsClock = new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone, hourCycle: "h23", hour: "2-digit", minute: "2-digit"
+  });
+  const updated = new Date(data.generated_at);
+  const points = data.points.map(([time, kw]) => [new Date(time), kw]);
+  const latest = points[points.length - 1];
+  const peak = points.length ? Math.max(...points.map(point => point[1])) : null;
+  const format = (value, unit) => value === null ? "—" : value.toFixed(2) + " " + unit;
+  const show = (id, value) => { document.getElementById(id).textContent = value; };
+  show("day", siteDate.format(updated) + " · Swiss local time");
+  show("energy", format(data.energy_kwh, "kWh"));
+  const usage = data.usage_kwh || {};
+  show("usage-total", format(usage.total ?? null, "kWh"));
+  show("usage-solar", format(usage.solar ?? null, "kWh"));
+  show("usage-grid", format(usage.grid ?? null, "kWh"));
+  if (usage.total == null) {
+    show("usage-note", "SolarEdge has not reported total usage for this period.");
+  } else if (usage.solar != null && usage.grid != null && usage.total - usage.solar - usage.grid > 0.01) {
+    show("usage-note", "Total usage also includes energy from other sources reported by SolarEdge.");
+  }
+  show("power", format(latest ? latest[1] : null, "kW"));
+  show("peak", format(peak, "kW"));
+  show("reading", latest ? "Reported at " + clock.format(latest[0]) : "No power samples reported yet");
+  show("coverage", latest ? "15-minute readings · gaps indicate unavailable data" : "Power readings will appear when available.");
+  const stale = Date.now() - updated.getTime() > 2 * 60 * 60 * 1000;
+  show("updated", (stale ? "Update overdue · " : "") + "Last fetched " +
+    siteDate.format(updated) + " at " + clock.format(updated));
+
+  const canvas = document.getElementById("chart");
+  function draw() {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const scale = window.devicePixelRatio || 1;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.font = "12px system-ui";
+    const left = 40, right = width - 18, top = 20, bottom = height - 30;
+    const max = Math.max(1, Math.ceil(peak || 0));
+    const x = hour => left + (right - left) * hour / 24;
+    const y = kw => bottom - (bottom - top) * kw / max;
+    ctx.fillStyle = "#4e655e";
+    ctx.fillText("kW", 0, 12);
+    for (let i = 0; i <= 4; i++) {
+      const kw = max * i / 4;
+      ctx.fillText(Number(kw.toFixed(2)).toString(), 0, y(kw) + 4);
+      ctx.fillStyle = "#d9e4db";
+      ctx.fillRect(left, y(kw), right - left, 1);
+      ctx.fillStyle = "#4e655e";
+    }
+    ctx.textAlign = "center";
+    for (let hour = 0; hour <= 24; hour += 6) {
+      ctx.fillText(String(hour).padStart(2, "0") + ":00", x(hour), bottom + 23);
+    }
+    ctx.strokeStyle = ctx.fillStyle = "#137650";
+    ctx.lineWidth = 2;
+    let prior = null;
+    for (const [instant, kw] of points) {
+      const parts = partsClock.formatToParts(instant);
+      const hours = Number(parts.find(part => part.type === "hour").value);
+      const minutes = Number(parts.find(part => part.type === "minute").value);
+      const px = x(hours + minutes / 60), py = y(kw);
+      ctx.beginPath();
+      if (prior && instant - prior.instant <= 15 * 60000 && px > prior.px) {
+        ctx.moveTo(prior.px, prior.py);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+      } else {
+        ctx.arc(px, py, 2, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+      prior = { instant, px, py };
+    }
+  }
+  draw();
+  window.addEventListener("resize", draw);
+</script>
+</html>
