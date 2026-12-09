@@ -2,52 +2,98 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Coppet electricity · brookes.ch</title>
 <style>
-body{font:16px system-ui,sans-serif;background:#f3f7f8;color:#173641;margin:0}main{max-width:1000px;margin:auto;padding:30px 18px}a{color:#176d7d}section{background:white;border:1px solid #dce7e9;border-radius:12px;padding:20px;margin:18px 0}label{display:inline-grid;margin:0 14px 10px 0;gap:5px}input{font:inherit;padding:7px;border:1px solid #748d95;border-radius:5px}.scroll{overflow:auto;max-height:440px}table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:right;border-bottom:1px solid #e1eaed}th:first-child,td:first-child{text-align:left}th{position:sticky;top:0;background:white}.bars{min-width:460px}.day{display:grid;grid-template-columns:7rem 1fr;gap:10px;margin:10px 0}.bar{height:13px;margin:3px 0;background:#16798b;border-radius:2px}.export{background:#7956a2}.muted{color:#536d78}
+body{font:16px system-ui,sans-serif;background:#f3f7f8;color:#173641;margin:0}main{max-width:1000px;margin:auto;padding:30px 18px}a{color:#176d7d}section{background:white;border:1px solid #dce7e9;border-radius:12px;padding:20px;margin:18px 0}label{display:inline-grid;margin:0 14px 10px 0;gap:5px}input,select{font:inherit;padding:7px;border:1px solid #748d95;border-radius:5px}.scroll{overflow:auto;max-height:440px}table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:right;border-bottom:1px solid #e1eaed}th:first-child,td:first-child{text-align:left}th{position:sticky;top:0;background:white}.chart-frame{display:flex}.chart-axis{flex:0 0 65px}.chart-scroll{flex:1;min-width:0;overflow-x:auto}.chart-frame svg{display:block;height:310px}.muted{color:#536d78}
 </style>
 <main><a href="/">brookes.ch</a><h1>Coppet electricity</h1>
 <p class="muted">Grid import and export from manually downloaded Romande Energie readings. Times are Swiss local time.</p>
 <p id="status" role="status">Loading readings…</p>
 <section><label>From<input id="from" type="date"></label><label>Through<input id="through" type="date"></label><p id="totals"></p></section>
-<section><h2>Daily grid energy</h2><p>Teal · Import &nbsp; Purple · Export</p><div class="scroll"><div class="bars" id="bars"></div></div></section>
-<section><h2>15-minute readings</h2><div class="scroll"><table><thead><tr><th scope="col">Swiss date and time</th><th scope="col">Import (kWh)</th><th scope="col">Export (kWh)</th></tr></thead><tbody id="rows"></tbody></table></div></section></main>
+<section><h2>Grid energy</h2><label>Group chart by<select id="group"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="quarter">Quarterly</option></select></label><p>Teal · Import &nbsp; Purple · Export. Weekly bars start on Monday. Totals use the selected dates.</p><div class="chart-frame"><div id="axis" class="chart-axis"></div><div class="chart-scroll" tabindex="0" aria-label="Scrollable grid energy chart"><div id="bars"></div></div></div></section>
+<section><h2>Grid energy by period</h2><p class="muted">Romande Energie double tariff · Heures pleines Monday–Friday, 17:00–22:00 Swiss time. All other hours are heures creuses.</p><div class="scroll"><table><thead><tr><th scope="col">Period</th><th scope="col">Heures pleines (kWh)</th><th scope="col">Heures creuses (kWh)</th><th scope="col">Total import (kWh)</th><th scope="col">Export (kWh)</th></tr></thead><tbody id="rows"></tbody></table></div></section></main>
 <script>
 const byId=id=>document.getElementById(id);
 const format=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Zurich',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'shortOffset'});
 const number=new Intl.NumberFormat('en-GB',{maximumFractionDigits:3});
 let readings=[];
+function periodKey(date, group){
+ if(group==='week'){
+  const monday=new Date(date+'T00:00:00Z');
+  monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+  return 'Week of '+monday.toISOString().slice(0,10);
+ }
+ if(group==='month')return date.slice(0,7);
+ if(group==='quarter')return date.slice(0,4)+' Q'+Math.ceil(Number(date.slice(5,7))/3);
+ return date;
+}
+function isPeak(date,hour){
+ const weekday=new Date(date+'T00:00:00Z').getUTCDay();
+ return weekday>=1 && weekday<=5 && hour>=17 && hour<22;
+}
 function render(){
  const from=byId('from').value, through=byId('through').value;
- const days=new Map(), totals=[0,0], missing=[0,0], rows=document.createDocumentFragment();
+ const group=byId('group').value, periods=new Map(), importByTariff=new Map(), totals=[0,0], missing=[0,0], rows=document.createDocumentFragment();
  let count=0;
- for(const {date,label,values} of readings){
+ for(const {date,hour,values} of readings){
   if(date<from||date>through)continue;
   count++;
-  if(!days.has(date))days.set(date,[0,0]);
-  const row=document.createElement('tr');
-  for(const value of [label,...values.map(value=>value===null?'—':number.format(value))]){
-   const cell=row.insertCell();cell.textContent=value;
+  const key=periodKey(date,group);
+  if(!periods.has(key))periods.set(key,[null,null]);
+  if(values[0]!==null){
+   const split=importByTariff.get(key)||[0,0];
+   split[isPeak(date,hour)?0:1]+=Number(values[0]);
+   importByTariff.set(key,split);
   }
-  rows.append(row);
   values.forEach((value,index)=>{
    if(value===null){missing[index]++;return;}
-   totals[index]+=Number(value);days.get(date)[index]+=Number(value);
+   totals[index]+=Number(value);
+   const bucket=periods.get(key);bucket[index]=(bucket[index]??0)+Number(value);
   });
+ }
+ for(const [period,values] of periods){
+  const row=document.createElement('tr');
+  for(const value of [period,...[...(importByTariff.get(period)||[null,null]),...values].map(value=>value===null?'—':number.format(value))]){
+   row.insertCell().textContent=value;
+  }
+  rows.append(row);
  }
  byId('rows').replaceChildren(rows);
  byId('totals').textContent=count?'Import '+number.format(totals[0])+' kWh · Export '+number.format(totals[1])+' kWh · '+count+' intervals with data'+(missing.some(Boolean)?' · Some values are missing':''):'No readings in this range.';
- const max=Math.max(1,...Array.from(days.values()).flat());
- byId('bars').replaceChildren();
- for(const [date,values] of days){
-  const line=document.createElement('div');line.className='day';
-  const label=document.createElement('span');label.textContent=date;
-  const pair=document.createElement('div');
-  values.forEach((value,index)=>{
-   const bar=document.createElement('div');bar.className=index?'bar export':'bar';
-   bar.style.width=100*value/max+'%';bar.title=(index?'Export ':'Import ')+number.format(value)+' kWh';
-   bar.setAttribute('aria-label',bar.title);bar.setAttribute('role','img');pair.append(bar);
-  });
-  line.append(label,pair);byId('bars').append(line);
+ drawChart(periods,group);
+}
+function tickStep(largest){
+ const target=Math.max(1,largest/4);
+ const magnitude=10**Math.floor(Math.log10(target));
+ return [1,2,5,10].find(n=>n*magnitude>=target)*magnitude;
+}
+function drawChart(periods,group){
+ const chart=byId('bars'), axis=byId('axis');
+ if(!periods.size){axis.replaceChildren();chart.textContent='No periods to chart.';return;}
+ const width=Math.max(chart.clientWidth,periods.size*76+12),left=0,base=245;
+ const largest=Math.max(1,...Array.from(periods.values()).flat().filter(value=>value!==null));
+ const tickSize=tickStep(largest), ceiling=tickSize*4;
+ const step=(width-left-12)/periods.size, bar=Math.min(30,step*.32);
+ const y=value=>base-value/ceiling*215;
+ let svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="310" viewBox="0 0 '+width+' 310" role="img" aria-label="Grid import and export in kWh">';
+ let scale='<svg width="65" height="310" viewBox="0 0 65 310" role="img" aria-label="Grid energy scale in kWh">';
+ for(let i=0;i<=4;i++){
+  const value=tickSize*i, height=y(value);
+  svg+='<line x1="'+left+'" x2="'+(width-12)+'" y1="'+height+'" y2="'+height+'" stroke="#dce7e9"/>';
+  scale+='<text x="59" y="'+(height+4)+'" text-anchor="end" font-size="12">'+number.format(value)+'</text>';
  }
+ axis.innerHTML=scale+'<text x="6" y="17" font-size="12">kWh</text></svg>';
+ let i=0;
+ for(const [period,values] of periods){
+  const middle=left+(i+.5)*step;
+  values.forEach((value,index)=>{
+   if(value===null)return;
+   const color=index?'#7956a2':'#16798b';
+   svg+='<rect x="'+(middle+(index?2:-bar-2))+'" y="'+y(value)+'" width="'+bar+'" height="'+(base-y(value))+'" fill="'+color+'"><title>'+period+' · '+(index?'Export ':'Import ')+number.format(value)+' kWh</title></rect>';
+  });
+  const tick=group==='week'?period.slice(-10):period;
+  svg+='<text x="'+middle+'" y="268" text-anchor="middle" font-size="12">'+tick+'</text>';
+  i++;
+ }
+ chart.innerHTML=svg+'</svg>';
 }
 async function load(){
  try{
@@ -56,7 +102,7 @@ async function load(){
   readings=Object.entries(await response.json()).sort(([a],[b])=>a.localeCompare(b)).map(([stamp,values])=>{
    const p=Object.fromEntries(format.formatToParts(new Date(stamp)).map(part=>[part.type,part.value]));
    const date=p.year+'-'+p.month+'-'+p.day;
-   return {date,label:date+' '+p.hour+':'+p.minute+' '+p.timeZoneName,values};
+   return {date,hour:Number(p.hour),label:date+' '+p.hour+':'+p.minute+' '+p.timeZoneName,values};
   });
   if(!readings.length){byId('status').textContent='No readings imported yet.';return;}
   const last=readings[readings.length-1];
@@ -65,6 +111,6 @@ async function load(){
   render();
  }catch(error){byId('status').textContent='Could not load readings. '+error.message;}
 }
-for(const id of ['from','through'])byId(id).addEventListener('change',render);
+for(const id of ['from','through','group'])byId(id).addEventListener('change',render);
 load();
 </script></html>
