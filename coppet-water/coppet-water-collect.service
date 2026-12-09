@@ -1,0 +1,10 @@
+[Unit]
+Description=Save Coppet wireless water readings
+After=wmbusmeters.service
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/coppet-water
+ExecStart=/usr/bin/python3 -B /home/pi/coppet-water/coppet_water.py collect
+UMask=0077
+TimeoutStartSec=40

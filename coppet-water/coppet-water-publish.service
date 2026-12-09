@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish Coppet water dashboard
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/coppet-water
+ExecStart=/usr/bin/python3 -B /home/pi/coppet-water/coppet_water.py publish
+UMask=0077
+TimeoutStartSec=240

@@ -1,0 +1,8 @@
+[Unit]
+Description=Collect Coppet water once per minute
+[Timer]
+OnCalendar=*-*-* *:*:00
+Persistent=true
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

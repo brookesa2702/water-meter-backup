@@ -1,6 +1,10 @@
 __pycache__/
 *.pyc
 *.csv
+*.sqlite
+*.sqlite-*
+*.db
+data.json
 *_details.json
 water_meter_config.json
 alarm_email_config.json

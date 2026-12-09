@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coppet water · brookes.ch</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#173641;background:#f3f7f8}*{box-sizing:border-box}body{margin:0}main{max-width:1160px;margin:auto;padding:32px 20px}header{display:flex;justify-content:space-between;gap:20px;align-items:center}h1{font-size:34px;margin:8px 0}h2{font-size:21px;margin:0 0 16px}p{line-height:1.5}.muted{color:#536d78}.panel,.card{background:white;border:1px solid #dce7e9;border-radius:14px;padding:22px;margin:20px 0}.cards{display:grid;grid-template-columns:1fr 1fr;gap:18px}.card{margin:0;border-top:4px solid #16798b}.card:last-child{border-top-color:#96813c}.large{font-size:30px;font-weight:650;margin:12px 0}.controls{display:flex;gap:16px;flex-wrap:wrap;align-items:end}label{display:grid;gap:7px;font-size:14px}input,select,button{font:inherit;border:1px solid #bccfd3;border-radius:7px;padding:10px;background:white;color:#173641}button{background:#176d7d;color:white;cursor:pointer}button:disabled{opacity:.5;cursor:default}a{color:#176d7d}.notice{background:#e9f2f4;padding:14px 18px;border-radius:8px;line-height:1.5}.legend{display:flex;gap:18px;flex-wrap:wrap;margin:12px 0;font-size:14px}.legend span:before{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:var(--color)}.frame{display:flex;min-width:0}.axis{width:65px;flex:none}.plot{flex:1;min-width:0;overflow-x:auto}.plot svg,.axis svg{display:block;height:300px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:12px;text-align:right;border-bottom:1px solid #e1eaed}th:first-child,td:first-child{text-align:left}th{position:sticky;top:0;background:white}.tablewrap{overflow:auto;max-height:440px}.navigation{margin-top:12px}.bad{color:#9c4024}footer{font-size:14px;line-height:1.6;margin:24px 0}@media(max-width:650px){.cards{grid-template-columns:1fr}header{align-items:start}main{padding:22px 12px}.panel{padding:16px}}
+</style></head><body><main>
+<header><div><a href="/">brookes.ch</a><h1>Coppet water</h1><p class="muted">Main, Outside and Indoor consumption · Switzerland</p></div><button id="refresh">Refresh</button></header>
+<p id="status" class="notice" role="status">Loading readings…</p>
+<div class="cards"><section class="card"><h2>Main meter</h2><p class="large" id="mainLatest">—</p><p id="mainDetails" class="muted">Awaiting readings</p></section><section class="card"><h2>Outside meter</h2><p class="large" id="outsideLatest">—</p><p id="outsideDetails" class="muted">Awaiting readings</p></section></div>
+<section class="panel"><div class="controls"><label>Group consumption by<select id="group"><option value="hour">Hour</option><option value="day" selected>Day</option><option value="quarter">Quarter</option></select></label><label>From<input id="from" type="date"></label><label>Through<input id="to" type="date"></label><label>Show<select id="show"><option value="all">All three</option><option value="main">Main</option><option value="outside">Outside</option><option value="indoor">Indoor</option></select></label><label>Units<select id="units"><option value="litres">Litres</option><option value="m3">Cubic metres</option></select></label><button id="history">All history</button></div></section>
+<section class="panel"><h2>Consumption over the selected period</h2><p id="totals" class="large">—</p><div class="legend"><span style="--color:#16798b">Main</span><span style="--color:#96813c">Outside</span><span style="--color:#7956a2">Indoor</span></div><div class="frame"><div class="axis" id="axis"></div><div class="plot" id="plot" tabindex="0" aria-label="Scrollable consumption chart"></div></div><div id="navigation" class="navigation" hidden><button id="earlier">Earlier</button> <button id="later">Later</button></div><p id="quality" class="muted"></p></section>
+<section class="panel"><h2>Consumption by period</h2><div class="tablewrap"><table><thead><tr><th>Period</th><th>Main</th><th>Outside</th><th>Indoor</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<footer>Main includes Outside. Indoor consumption is Main minus Outside over matching times. Readings are collected every minute and published every five minutes. Chart timing between samples is estimated. Radio status and estimated battery life come from the meter decoder. Dates use Europe/Zurich time, including daylight saving. <a href="data.json">Published readings</a></footer>
+</main><script>
+'use strict';
+const $=id=>document.getElementById(id),names={main:'Main',outside:'Outside',indoor:'Indoor'},colors={main:'#16798b',outside:'#96813c',indoor:'#7956a2'};
+const clock=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Zurich',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'shortOffset'});
+let datasets=null;
+function local(t){const p=Object.fromEntries(clock.formatToParts(new Date(t*1000)).map(x=>[x.type,x.value]));return {date:p.year+'-'+p.month+'-'+p.day,time:p.hour+':'+p.minute,offset:p.timeZoneName};}
+function displayTime(t){const p=local(t);return p.date+' '+p.time+' '+p.offset;}
+function amount(l){return new Intl.NumberFormat('en-GB',{maximumFractionDigits:$('units').value==='m3'?3:1}).format(l/($('units').value==='m3'?1000:1))+($('units').value==='m3'?' m³':' L');}
+function sample(rows,t){let lo=0,hi=rows.length;while(lo<hi){const m=(lo+hi)>>1;if(rows[m][0]<t)lo=m+1;else hi=m;}if(lo<rows.length&&rows[lo][0]===t)return rows[lo][1];if(!lo||lo===rows.length)return null;const a=rows[lo-1],b=rows[lo];if(b[1]<a[1])return null;return a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0]);}
+function period(t,group){const p=local(t);if(group==='hour')return p.date+' '+p.time.slice(0,2)+':00 '+p.offset;if(group==='quarter')return p.date.slice(0,4)+' Q'+Math.ceil(Number(p.date.slice(5,7))/3);return p.date;}
+function analyse(main,outside,from,to,group){
+ const result={buckets:new Map(),summary:null,excluded:0,negative:0,gaps:0};
+ if(!main.length||!outside.length)return result;
+ const start=Math.max(main[0][0],outside[0][0]),end=Math.min(main[main.length-1][0],outside[outside.length-1][0]);
+ if(end<=start)return result;
+ let points=[start,end,...main.map(r=>r[0]),...outside.map(r=>r[0])].filter(t=>t>=start&&t<=end);
+ for(let t=Math.floor(start/3600)*3600+3600;t<end;t+=3600)points.push(t);
+ points=[...new Set(points)].sort((a,b)=>a-b);
+ let first=null,last=null,valid=true;
+ for(let i=1;i<points.length;i++){
+  const a=points[i-1],b=points[i],mid=(a+b)/2,date=local(mid).date;
+  if(date<from||date>to)continue;
+  if(first===null)first=a;last=b;
+  const v=[sample(main,a),sample(main,b),sample(outside,a),sample(outside,b),sample(main,mid),sample(outside,mid)];
+  if(v.some(x=>x===null)||v[1]<v[0]||v[3]<v[2]){result.excluded+=(b-a)/3600;valid=false;continue;}
+  const h=v[1]-v[0],g=v[3]-v[2],key=period(mid,group),bucket=result.buckets.get(key)||{main:0,outside:0,indoor:0};
+  bucket.main+=h;bucket.outside+=g;bucket.indoor+=h-g;result.buckets.set(key,bucket);
+  if(h-g< -0.000001)result.negative++;
+ }
+ if(valid&&first!==null){const h=sample(main,last)-sample(main,first),g=sample(outside,last)-sample(outside,first);result.summary={main:h,outside:g,indoor:h-g,start:first,end:last};}
+ for(const rows of [main,outside])for(let i=1;i<rows.length;i++)if(rows[i][0]-rows[i-1][0]>600&&local(rows[i][0]).date>=from&&local(rows[i-1][0]).date<=to)result.gaps++;
+ return result;
+}
+function navigation(){const p=$('plot'),end=p.scrollWidth-p.clientWidth;$('navigation').hidden=end<2;$('earlier').disabled=p.scrollLeft<1;$('later').disabled=p.scrollLeft>=end-1;}
+function draw(result,shown){
+ const entries=[...result.buckets],hourly=$('group').value==='hour',width=Math.max($('plot').clientWidth||800,entries.length*(hourly?34:65)),height=300,base=235,top=15;
+ const values=entries.flatMap(([,v])=>shown.map(n=>v[n])),upper=Math.max(1,...values)*1.1,lower=Math.min(0,...values)*1.1,span=upper-lower;
+ const y=v=>base-(v-lower)/span*(base-top);let axis='<svg width="65" height="300" viewBox="0 0 65 300" aria-label="Consumption scale">',svg='<svg width="'+width+'" height="300" viewBox="0 0 '+width+' 300" role="img" aria-label="Water consumption">';
+ for(let i=0;i<=4;i++){const v=lower+span*i/4;axis+='<text x="59" y="'+(y(v)+4)+'" text-anchor="end" font-size="11" fill="#536d78">'+new Intl.NumberFormat('en-GB',{maximumFractionDigits:2}).format(v/($('units').value==='m3'?1000:1))+'</text>';svg+='<line x1="0" x2="'+width+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="#e1eaed"/>';}
+ const step=width/Math.max(1,entries.length),bar=step*.75/shown.length;
+ entries.forEach(([key,v],i)=>{for(let j=0;j<shown.length;j++){const n=shown[j],value=v[n];svg+='<rect x="'+(i*step+step*.125+j*bar)+'" y="'+Math.min(y(0),y(value))+'" width="'+Math.max(.5,bar-1)+'" height="'+Math.abs(y(value)-y(0))+'" fill="'+colors[n]+'"><title>'+names[n]+' · '+key+': '+amount(value)+'</title></rect>';}
+  if(hourly){if(key.slice(11,13)==='00'||i===0)svg+='<line x1="'+i*step+'" x2="'+i*step+'" y1="15" y2="235" stroke="#a9bec5" stroke-dasharray="3 4"/>';if(i%6===0)svg+='<text x="'+(i*step+step/2)+'" y="257" text-anchor="middle" font-size="11">'+key.slice(11,16)+'</text>';if(key.slice(11,13)==='12'||i===0)svg+='<text x="'+(i*step+step/2)+'" y="280" text-anchor="middle" font-size="11">'+key.slice(0,10)+'</text>';}
+  else svg+='<text x="'+(i*step+step/2)+'" y="260" text-anchor="middle" font-size="11">'+key+'</text>';
+ });
+ if(!entries.length)svg+='<text x="20" y="100">At least two readings from each meter are needed.</text>';
+ $('axis').innerHTML=axis+'</svg>';$('plot').innerHTML=svg+'</svg>';navigation();
+}
+function render(){
+ if(!datasets)return;const from=$('from').value,to=$('to').value;if(!from||!to)return;
+ if(from>to){$('quality').textContent='Choose a start date before the end date.';return;}
+ const result=analyse(datasets.meters.main,datasets.meters.outside,from,to,$('group').value),shown=$('show').value==='all'?Object.keys(names):[$('show').value];
+ $('totals').textContent=shown.map(n=>names[n]+': '+(result.summary?amount(result.summary[n]):'Unavailable')).join(' · ');
+ draw(result,shown);$('rows').replaceChildren();for(const [key,v] of result.buckets){const tr=document.createElement('tr');for(const text of [key,...Object.keys(names).map(n=>amount(v[n]))]){const td=document.createElement('td');td.textContent=text;tr.append(td);}$('rows').append(tr);}
+ $('quality').textContent=(result.summary?'Included period: '+displayTime(result.summary.start)+' to '+displayTime(result.summary.end)+'. ':'Totals require a common reading interval without a counter decrease. ')+result.excluded.toFixed(2)+' hours excluded for counter decreases or ambiguous intervals. '+result.gaps+' gaps longer than ten minutes. '+result.negative+' short intervals have Outside above Main; their signed Indoor differences are retained. History begins with this collector’s first saved readings.';
+ for(const n of ['main','outside']){const rows=datasets.meters[n],last=rows[rows.length-1];$(''+n+'Latest').textContent=last?amount(last[1]):'—';}
+}
+function range(all){const rows=[...datasets.meters.main,...datasets.meters.outside];if(!rows.length)return;const dates=rows.map(r=>local(r[0]).date).sort(),last=dates[dates.length-1];$('to').value=last;const start=new Date(last+'T12:00:00Z');start.setUTCDate(start.getUTCDate()-6);$('from').value=all?dates[0]:start.toISOString().slice(0,10);render();}
+async function load(){
+ $('refresh').disabled=true;
+ try{const response=await fetch('data.json?updated='+Date.now(),{cache:'no-store'});if(!response.ok)throw Error('HTTP '+response.status);const next=await response.json();
+  if(!Number.isSafeInteger(next.published_at)||!next.meters)throw Error('Invalid snapshot');
+  for(const n of ['main','outside']){if(!Array.isArray(next.meters[n]))throw Error('Missing readings');let previous=-Infinity;for(const row of next.meters[n]){if(!Array.isArray(row)||!Number.isSafeInteger(row[0])||row[0]<=previous||!Number.isSafeInteger(row[1])||row[1]<0)throw Error('Invalid reading');previous=row[0];}}
+  datasets=next;const warnings=[];for(const n of ['main','outside']){const rows=next.meters[n],last=rows[rows.length-1];if(!last){warnings.push(names[n]+' has no readings');continue;}const age=Date.now()/1000-last[0];if(age>600)warnings.push(names[n]+' radio readings are out of date');$(''+n+'Details').textContent='Received '+displayTime(last[0])+' · Decoder status: '+last[2]+(last[3]===null?'':' · Estimated battery '+last[3]+' years')+(last[4]===null?'':' · Signal '+last[4]+' dBm');$(''+n+'Details').classList.toggle('bad',age>600||last[2]!=='OK');}
+  if(Date.now()/1000-next.published_at>900)warnings.push('Website publication is out of date');$('status').textContent='Published '+displayTime(next.published_at)+(warnings.length?' · '+warnings.join('. '):' · Readings received');
+  if(!$('from').value)range(false);else render();
+ }catch(error){$('status').textContent='Unable to load current readings: '+error.message+'. Any displayed values are from the previous load.';}finally{$('refresh').disabled=false;}
+}
+for(const id of ['group','from','to','show','units'])$(id).addEventListener('change',render);
+$('refresh').addEventListener('click',load);$('history').addEventListener('click',()=>{if(datasets)range(true);});
+$('earlier').addEventListener('click',()=>$('plot').scrollBy({left:-$('plot').clientWidth,behavior:'smooth'}));$('later').addEventListener('click',()=>$('plot').scrollBy({left:$('plot').clientWidth,behavior:'smooth'}));$('plot').addEventListener('scroll',navigation);window.addEventListener('resize',()=>{if(datasets)render();});
+load();setInterval(load,60000);
+</script></body></html>

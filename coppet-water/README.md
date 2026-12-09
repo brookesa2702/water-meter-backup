@@ -1,0 +1,1 @@
+Coppet water program backup. The collector reads the local wmbusmeters JSON files into a separate SQLite database. The publisher uses the existing Pi website SSH key. Installed timer definitions are included. Runtime readings, databases, keys and credentials are stored separately.
