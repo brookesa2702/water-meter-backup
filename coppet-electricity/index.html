@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coppet electricity · brookes.ch</title>
+<style>
+body{font:16px system-ui,sans-serif;background:#f3f7f8;color:#173641;margin:0}main{max-width:1000px;margin:auto;padding:30px 18px}a{color:#176d7d}section{background:white;border:1px solid #dce7e9;border-radius:12px;padding:20px;margin:18px 0}label{display:inline-grid;margin:0 14px 10px 0;gap:5px}input{font:inherit;padding:7px;border:1px solid #748d95;border-radius:5px}.scroll{overflow:auto;max-height:440px}table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:right;border-bottom:1px solid #e1eaed}th:first-child,td:first-child{text-align:left}th{position:sticky;top:0;background:white}.bars{min-width:460px}.day{display:grid;grid-template-columns:7rem 1fr;gap:10px;margin:10px 0}.bar{height:13px;margin:3px 0;background:#16798b;border-radius:2px}.export{background:#7956a2}.muted{color:#536d78}
+</style>
+<main><a href="/">brookes.ch</a><h1>Coppet electricity</h1>
+<p class="muted">Grid import and export from manually downloaded Romande Energie readings. Times are Swiss local time.</p>
+<p id="status" role="status">Loading readings…</p>
+<section><label>From<input id="from" type="date"></label><label>Through<input id="through" type="date"></label><p id="totals"></p></section>
+<section><h2>Daily grid energy</h2><p>Teal · Import &nbsp; Purple · Export</p><div class="scroll"><div class="bars" id="bars"></div></div></section>
+<section><h2>15-minute readings</h2><div class="scroll"><table><thead><tr><th scope="col">Swiss date and time</th><th scope="col">Import (kWh)</th><th scope="col">Export (kWh)</th></tr></thead><tbody id="rows"></tbody></table></div></section></main>
+<script>
+const byId=id=>document.getElementById(id);
+const format=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Zurich',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'shortOffset'});
+const number=new Intl.NumberFormat('en-GB',{maximumFractionDigits:3});
+let readings=[];
+function render(){
+ const from=byId('from').value, through=byId('through').value;
+ const days=new Map(), totals=[0,0], missing=[0,0], rows=document.createDocumentFragment();
+ let count=0;
+ for(const {date,label,values} of readings){
+  if(date<from||date>through)continue;
+  count++;
+  if(!days.has(date))days.set(date,[0,0]);
+  const row=document.createElement('tr');
+  for(const value of [label,...values.map(value=>value===null?'—':number.format(value))]){
+   const cell=row.insertCell();cell.textContent=value;
+  }
+  rows.append(row);
+  values.forEach((value,index)=>{
+   if(value===null){missing[index]++;return;}
+   totals[index]+=Number(value);days.get(date)[index]+=Number(value);
+  });
+ }
+ byId('rows').replaceChildren(rows);
+ byId('totals').textContent=count?'Import '+number.format(totals[0])+' kWh · Export '+number.format(totals[1])+' kWh · '+count+' intervals with data'+(missing.some(Boolean)?' · Some values are missing':''):'No readings in this range.';
+ const max=Math.max(1,...Array.from(days.values()).flat());
+ byId('bars').replaceChildren();
+ for(const [date,values] of days){
+  const line=document.createElement('div');line.className='day';
+  const label=document.createElement('span');label.textContent=date;
+  const pair=document.createElement('div');
+  values.forEach((value,index)=>{
+   const bar=document.createElement('div');bar.className=index?'bar export':'bar';
+   bar.style.width=100*value/max+'%';bar.title=(index?'Export ':'Import ')+number.format(value)+' kWh';
+   bar.setAttribute('aria-label',bar.title);bar.setAttribute('role','img');pair.append(bar);
+  });
+  line.append(label,pair);byId('bars').append(line);
+ }
+}
+async function load(){
+ try{
+  const response=await fetch('data.json',{cache:'no-store'});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  readings=Object.entries(await response.json()).sort(([a],[b])=>a.localeCompare(b)).map(([stamp,values])=>{
+   const p=Object.fromEntries(format.formatToParts(new Date(stamp)).map(part=>[part.type,part.value]));
+   const date=p.year+'-'+p.month+'-'+p.day;
+   return {date,label:date+' '+p.hour+':'+p.minute+' '+p.timeZoneName,values};
+  });
+  if(!readings.length){byId('status').textContent='No readings imported yet.';return;}
+  const last=readings[readings.length-1];
+  byId('from').value=readings[0].date;byId('through').value=last.date;
+  byId('status').textContent='Latest imported interval · '+last.label;
+  render();
+ }catch(error){byId('status').textContent='Could not load readings. '+error.message;}
+}
+for(const id of ['from','through'])byId(id).addEventListener('change',render);
+load();
+</script></html>
