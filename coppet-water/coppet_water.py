@@ -99,7 +99,12 @@ def publish():
             rows = list(db.execute('SELECT stamp,litres,status,battery,rssi FROM readings WHERE meter=? ORDER BY stamp', (meter,)))
             if not rows:
                 raise RuntimeError('No saved readings for ' + meter)
-            result['meters'][meter] = rows
+            # Coppet published counters: 100 litres per decoded count.
+            result['counter_scale_factors'] = {'main': 100, 'outside': 100}
+            result['resolution_litres'] = {'main': 100, 'outside': 100}
+            result['meters'][meter] = [
+                (stamp, litres * 100, status, battery, rssi)
+                for stamp, litres, status, battery, rssi in rows]
     finally:
         db.close()
     with tempfile.TemporaryDirectory(prefix='coppet-publish-') as folder:
